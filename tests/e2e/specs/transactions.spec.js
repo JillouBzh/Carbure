@@ -219,6 +219,12 @@ test('changes the category and the checked state in the detail modal', async ({ 
     await expect(modal.locator('.transaction-detail-amount')).toHaveText(euros(-45));
     // Bank at the origin of the transaction
     await expect(modal.locator('.transaction-detail-bank')).toHaveText('BNP ···0001');
+    // The « checked » box at the top, on the right of the amount (#577)
+    const top = modal.locator('.transaction-detail-amount-row');
+    await expect(top.getByLabel(tr('transactionChecked'))).toBeVisible();
+    const amountBox = await top.locator('.transaction-detail-amount').boundingBox();
+    const checkedBox = await top.locator('.transaction-detail-checked').boundingBox();
+    expect(checkedBox.x).toBeGreaterThan(amountBox.x + amountBox.width);
     await pickCategory(modal, 'Supermarché');
     await modal.getByLabel(tr('transactionChecked')).check();
     await modal.getByRole('button', { name: tr('save') }).click();
@@ -445,8 +451,10 @@ test('keeps the search of the similar transactions compact, down to 320 px', asy
         expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
         expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-        // Reached with the keyboard, its focus visible
+        // Reached with the keyboard, right after the « checked » box of the amount (#577), its focus visible
         await modal.getByRole('button', { name: tr('close') }).focus();
+        await page.keyboard.press('Tab');
+        await expect(modal.getByRole('checkbox', { name: tr('transactionChecked') })).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(similar).toBeFocused();
         await expect(similar).toHaveCSS('outline-style', 'solid');
