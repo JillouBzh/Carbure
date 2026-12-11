@@ -243,160 +243,16 @@ final class Woob {
     }
 
     /**
-     * Answer of the user to a question asked by a bank during a run (a code received by
-     * SMS, for a two-factor authentication): written in the settings of the backend, where
-     * the module reads it at its next run. woob only asks the settings it cannot keep
-     * (ValueTransient, left out of "config info") and never writes them back: they are
-     * removed from the file once the run is over (removeUndescribedOptions()).
+     * File where the answer of the user to a question of the bank is written while woob
+     * runs (a code received by SMS for a two-factor authentication), read by the run
+     * waiting for it: it is then written to the standard input of woob. In the home of
+     * woob. Written by POST /bank/backend/answer, read by the run of the listing.
      *
-     * @param string $backend Name of the woob backend
-     * @param string $key     Name of the setting asked by the bank, as woob showed it (sca_code)
-     * @param string $value   The answer of the user
-     * @return void
-     * @throws Exception If the names or the value cannot be written, the backend is unknown,
-     *                   or the file of the banks cannot be written
+     * @return string The file
      */
-    public static function setBackendOption(string $backend, string $key, string $value): void
+    public static function answerFile(): string
     {
-        $key = strtolower(trim($key));
-        $value = trim($value);
-        if (!preg_match(self::BACKEND_NAME, $backend) || !preg_match('/^[a-z_][a-z0-9_]{0,99}$/', $key)
-                || $value === '' || preg_match(self::UNSAFE_SETTING, $value)) {
-            throw new Exception("Invalid bank, setting or answer of a question of a bank");
-        }
-        // Same checks as before running woob (repository trusted, file readable by its owner only)
-        self::path();
-        $file = self::backendsFile();
-        // Encrypted when a key is configured, as any credential of the file
-        $line = $key . ' = ' . (Secret::available() ? self::encryptedSetting($value) : $value);
-        $written = self::lockedBackends($file, false, function (string $content) use ($file, $backend, $key, $line): void {
-            $new = self::withSettingLine($content, $backend, $key, $line);
-            if ($new !== $content) {
-                self::replaceBackends($file, $new);
-            }
-        });
-        if ($written === false) {
-            throw new Exception("The file of the banks does not exist: $file");
-        }
-    }
-
-    /**
-     * Settings of the backend of a bank that woob does not describe ("config info": the
-     * values it cannot keep, asked at each run) removed from the file of the banks: an
-     * answer written for a run must not be read again at the next one (a code received by
-     * SMS is single use, and a stale one would fail the next logins).
-     *
-     * @param string $backend Name of the woob backend
-     * @return void
-     */
-    public static function removeUndescribedOptions(string $backend): void
-    {
-        if (!preg_match(self::BACKEND_NAME, $backend)) {
-            return;
-        }
-        $file = self::backendsFile();
-        $content = @file_get_contents($file);
-        if ($content === false || !str_contains($content, "[$backend]")) {
-            return;
-        }
-        $span = self::sectionSpan($content, $backend);
-        if ($span === null) {
-            return;
-        }
-        preg_match('/^_module = ([^\n\r]+)/m', substr($content, $span[0], $span[1] - $span[0]), $module);
-        if (!isset($module[1])) {
-            return;
-        }
-        try {
-            $described = array_map('strtolower', array_merge(['_module'],
-                array_column(self::moduleFields(trim($module[1]))['fields'], 'key')));
-        } catch (Exception $e) {
-            // The settings of the module are not described (module missing?): the answers
-            // are kept, the file is left as it is
-            Logger::warn("The answers of the bank $backend are kept, its settings cannot be described: " . $e->getMessage());
-            return;
-        }
-        self::lockedBackends($file, false, function (string $current) use ($file, $backend, $described): void {
-            $new = self::withoutUndescribedLines($current, $backend, $described);
-            if ($new !== $current) {
-                self::replaceBackends($file, $new);
-            }
-        });
-    }
-
-    /**
-     * Span of the section of a backend in the file of the banks, from its header to the
-     * next one (or the end of the file).
-     *
-     * @param string $content The content of the file
-     * @param string $backend Name of the woob backend
-     * @return array{int, int}|null The offset of the header and the one of the section end
-     */
-    private static function sectionSpan(string $content, string $backend): ?array
-    {
-        if (!preg_match('/^\[' . preg_quote($backend, '/') . '\][ \t]*\r?$/m', $content, $header, PREG_OFFSET_CAPTURE)) {
-            return null;
-        }
-        $start = (int)$header[0][1];
-        $end = $start + strlen((string)$header[0][0]);
-        $next = preg_match('/^\[[^\n]*\][ \t]*\r?$/m', $content, $following, PREG_OFFSET_CAPTURE, $end)
-            ? (int)$following[0][1] : strlen($content);
-        return [$start, $next];
-    }
-
-    /**
-     * Content of the file of the banks with one setting of a backend written: its line
-     * replaced, or inserted right after the header of the section.
-     *
-     * @param string $content The current content
-     * @param string $backend Name of the woob backend
-     * @param string $key     Lowercase name of the setting
-     * @param string $line    The whole line to write ("key = value")
-     * @return string The new content, unchanged if the line is already the one of the setting
-     * @throws Exception If the backend is not in the file
-     */
-    private static function withSettingLine(string $content, string $backend, string $key, string $line): string
-    {
-        $span = self::sectionSpan($content, $backend);
-        if ($span === null) {
-            throw new Exception("Bank $backend not configured in woob");
-        }
-        [$start, $end] = $span;
-        $section = substr($content, $start, $end - $start);
-        if (preg_match('/^' . $key . ' = /m', $section)) {
-            $updated = (string)preg_replace_callback('/^' . $key . ' = [^\n]*\r?$/m', fn() => $line, $section, 1);
-        } else {
-            // Right after the header of the section (the first line of the span)
-            $at = (int)strpos($section, "\n") + 1;
-            $updated = substr($section, 0, $at) . $line . "\n" . substr($section, $at);
-        }
-        return substr($content, 0, $start) . $updated . substr($content, $end);
-    }
-
-    /**
-     * Content of the file of the banks with the settings of a backend that are not in the
-     * described ones removed from its section (their lines, not the other ones).
-     *
-     * @param string $content   The current content
-     * @param string $backend   Name of the woob backend
-     * @param list<string> $described The lowercase names of the settings woob describes
-     * @return string The new content, unchanged when nothing is removed
-     */
-    private static function withoutUndescribedLines(string $content, string $backend, array $described): string
-    {
-        $span = self::sectionSpan($content, $backend);
-        if ($span === null) {
-            return $content;
-        }
-        [$start, $end] = $span;
-        $kept = [];
-        foreach (preg_split('/\n/', substr($content, $start, $end - $start)) ?: [] as $line) {
-            preg_match('/^([A-Za-z0-9_]+) = /', $line, $key);
-            if ($line === '' || !isset($key[1]) || in_array(strtolower((string)$key[1]), $described, true)) {
-                $kept[] = $line;
-            }
-        }
-        return substr($content, 0, $start) . implode("\n", $kept) . substr($content, $end);
+        return rtrim((string)(self::home() ?? sys_get_temp_dir()), '/') . '/.woob-answer';
     }
 
     /**
@@ -792,11 +648,16 @@ final class Woob {
     {
         $woob_path = self::path();
         $stderr = '';
-        $stdout = self::executeWithHeartbeat("$woob_path config list CapBank -f json", $stderr, false);
+        // Without the CapBank filter: "config list" gives the capabilities to has_caps()
+        // as a list while the loader expects separate arguments, and lists nothing (a bug
+        // of woob 3.7). The bank modules are filtered here instead, from the list of the
+        // modules, whose own filter is correct.
+        $stdout = self::executeWithHeartbeat("$woob_path config list -f json", $stderr, false);
 
+        $modules = array_column(self::listBankModules(), 'module');
         $backends = [];
         foreach (self::parseOutput('backends', $stdout) ?? [] as $row) {
-            if (is_array($row) && !empty($row['Name'])) {
+            if (is_array($row) && !empty($row['Name']) && in_array($row['Module'] ?? $row['Name'], $modules, true)) {
                 $backends[] = ['name' => $row['Name'], 'module' => $row['Module'] ?? $row['Name']];
             }
         }
@@ -1507,17 +1368,22 @@ final class Woob {
     /**
      * Execute a shell command with SSE heartbeats sent during execution.
      *
-     * @param string        $command   The shell command to execute
-     * @param string        $stderr    Receives the error output of the command
-     * @param bool          $heartbeat Send SSE heartbeats while waiting (stream routes only)
-     * @param callable|null $onMessage Receives each line of the output that is not data
-     * @param callable|null $onError   Receives each line of the error output
-     * @param bool          $terminal  Give woob a pseudo-terminal as standard output: woob
-     *                                 only starts a two-factor authentication on a terminal
+     * @param string        $command    The shell command to execute
+     * @param string        $stderr     Receives the error output of the command
+     * @param bool          $heartbeat  Send SSE heartbeats while waiting (stream routes only)
+     * @param callable|null $onMessage  Receives each line of the output that is not data
+     * @param callable|null $onError    Receives each line of the error output
+     * @param bool          $terminal   Give woob a pseudo-terminal as standard output: woob
+     *                                  only starts a two-factor authentication on a terminal
+     * @param string|null   $answerFile The file holding the answer of the user to a question
+     *                                  of the bank (a code received by SMS): read while woob
+     *                                  runs and written to its standard input, which then
+     *                                  stays open; without it the stdin is closed and any
+     *                                  question of the bank ends the run
      * @return string The stdout output of the command
      * @throws Exception If the process fails to start or exits with a non-zero code
      */
-    private static function executeWithHeartbeat(string $command, string &$stderr = '', bool $heartbeat = true, ?callable $onMessage = null, ?callable $onError = null, bool $terminal = false): string
+    private static function executeWithHeartbeat(string $command, string &$stderr = '', bool $heartbeat = true, ?callable $onMessage = null, ?callable $onError = null, bool $terminal = false, ?string $answerFile = null): string
     {
         $descriptors = [
             0 => ['pipe', 'r'],
@@ -1531,9 +1397,12 @@ final class Woob {
             throw new Exception("Failed to start woob process");
         }
 
-        fclose($pipes[0]);
+        $stdin = $answerFile === null ? null : $pipes[0];
+        if ($stdin === null) {
+            fclose($pipes[0]);
+        }
 
-        $output = self::readOutputs([1 => $pipes[1], 2 => $pipes[2]], $heartbeat, [1 => $onMessage, 2 => $onError]);
+        $output = self::readOutputs([1 => $pipes[1], 2 => $pipes[2]], $heartbeat, [1 => $onMessage, 2 => $onError], $stdin);
 
         // The terminal turns each "\n" into "\r\n" (a raw "\r" never appears in JSON)
         $stdout = $terminal ? str_replace("\r\n", "\n", $output[1]) : $output[1];
@@ -1545,39 +1414,73 @@ final class Woob {
 
     /**
      * Read stdout and stderr of a process until both are closed, sending a heartbeat
-     * each time woob stays silent for HEARTBEAT_INTERVAL seconds.
+     * each time woob stays silent for HEARTBEAT_INTERVAL seconds (or two when the
+     * answer of the user may come), writing it then to the stdin of woob, and giving
+     * the line woob waits behind to the messages once (the prompt of its question,
+     * written without a new line).
      *
-     * @param array<int, resource>       $open      The pipes to read: 1 (stdout), 2 (stderr)
-     * @param bool                       $heartbeat Send SSE heartbeats while waiting
-     * @param array<int, callable|null>  $callbacks Receive the lines of each pipe (or null)
+     * @param array<int, resource>      $open      The pipes to read: 1 (stdout), 2 (stderr)
+     * @param bool                      $heartbeat Send SSE heartbeats while waiting
+     * @param array<int, callable|null> $callbacks Receive the lines of each pipe (or null)
+     * @param resource|null             $stdin     The stdin of woob, kept open for the answer
      * @return array<int, string> The output of each pipe: 1 (stdout), 2 (stderr)
      */
-    private static function readOutputs(array $open, bool $heartbeat, array $callbacks): array
+    private static function readOutputs(array $open, bool $heartbeat, array $callbacks, $stdin = null): array
     {
         $output = [1 => '', 2 => ''];
         $pending = [1 => '', 2 => ''];
+        $flushed = [1 => false, 2 => false];
 
         while (!empty($open)) {
             $read = array_values($open);
             $write = null;
             $except = null;
 
-            if (stream_select($read, $write, $except, self::HEARTBEAT_INTERVAL) === 0) {
+            if (stream_select($read, $write, $except, $stdin === null ? self::HEARTBEAT_INTERVAL : 2) === 0) {
                 if ($heartbeat) {
                     Webservice::sendHeartbeat();
                 }
+                self::pollAnswer($stdin, $pending, $flushed, $callbacks[1]);
                 continue;
             }
 
             // In the order of the pipes, as given back by stream_select()
             foreach ($open as $index => $pipe) {
                 if (in_array($pipe, $read, true)) {
-                    self::readChunk($index, $open, $output, $pending, $callbacks[$index]);
+                    self::readChunk($index, $open, $output, $pending, $callbacks[$index], $flushed);
                 }
             }
         }
 
         return $output;
+    }
+
+    /**
+     * Write the answer of the user (a code received by SMS...) to the stdin of woob when
+     * it is in the file of the answers, and give the line woob waits behind (the prompt
+     * of its question, written without a new line) to the messages once.
+     *
+     * @param resource|null      $stdin     The stdin of woob, kept open for the answer
+     * @param array<int, string> $pending   The output not complete yet (updated)
+     * @param array<int, bool>   $flushed   The pending lines already given (updated)
+     * @param callable|null      $onMessage Receives the pending line (the prompt)
+     * @return void
+     */
+    private static function pollAnswer($stdin, array &$pending, array &$flushed, ?callable $onMessage): void
+    {
+        if ($stdin !== null) {
+            $answer = @file_get_contents(self::answerFile());
+            if ($answer !== false && trim($answer) !== '') {
+                @unlink(self::answerFile());
+                fwrite($stdin, trim($answer) . "\n");
+            }
+        }
+        if ($stdin !== null && !$flushed[1] && trim($pending[1]) !== '') {
+            $flushed[1] = true;
+            if ($onMessage !== null) {
+                $onMessage(trim($pending[1]));
+            }
+        }
     }
 
     /**
@@ -1591,7 +1494,7 @@ final class Woob {
      * @param callable|null             $callback Receives the lines of the pipe
      * @return void
      */
-    private static function readChunk(int $index, array &$open, array &$output, array &$pending, ?callable $callback): void
+    private static function readChunk(int $index, array &$open, array &$output, array &$pending, ?callable $callback, array &$flushed): void
     {
         $pipe = $open[$index];
         // A pseudo-terminal ends with a read error (EIO) instead of an empty read
@@ -1606,6 +1509,8 @@ final class Woob {
         // stdout: messages besides the data; stderr: logs, kept longer (requests, tracebacks)
         if ($callback !== null) {
             $pending[$index] .= $chunk;
+            // New content: the incomplete line may be given again (it has changed)
+            $flushed[$index] = false;
             self::emitMessages($pending[$index], $callback, $index === 1, $index === 1 ? 300 : 2000);
         }
     }

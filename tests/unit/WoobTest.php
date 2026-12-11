@@ -474,6 +474,24 @@ class WoobTest extends TestCase
         }
     }
 
+    public function testBackendsListedWithoutTheBrokenCapFilter()
+    {
+        // "config list CapBank" lists nothing (the capabilities are given as a list
+        // to has_caps(*caps), a bug of woob 3.7): the backends are listed without
+        // the filter and filtered here, by their module — the module "unknown" is
+        // not one of the bank modules, its backend is left out
+        $file = Woob::backendsFile();
+        file_put_contents($file, "[bnp]\n_module = bnp\nlogin = 1234567890\n\n[other]\n_module = unknown\n\n");
+        try {
+            $this->assertSame([
+                ['name' => 'bnp', 'module' => 'bnp'],
+                ['name' => 'cic_pro', 'module' => 'cic'],
+            ], Woob::listBackends());
+        } finally {
+            @unlink($file);
+        }
+    }
+
     public function testBackendOptionRefusals()
     {
         $file = Woob::backendsFile();

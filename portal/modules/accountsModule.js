@@ -628,7 +628,9 @@ export function createAccountsModule(getApiService) {
                         this.showDiscovered(found);
                     }
                 } catch (error) {
-                    if (error.name !== 'AbortError') {
+                    // A question of the bank is not an error: the run ends on it, the answer
+                    // is collected by the form shown for it
+                    if (error.name !== 'AbortError' && !this.discoverQuestion) {
                         this.discoverError = this.apiErrorText(error);
                     }
                 } finally {
@@ -700,7 +702,8 @@ export function createAccountsModule(getApiService) {
                         this.showDiscovered(found);
                     }
                 } catch (error) {
-                    if (error.name !== 'AbortError') {
+                    // A new question of the bank (a fresh code sent) is not an error
+                    if (error.name !== 'AbortError' && !this.discoverQuestion) {
                         this.discoverError = this.apiErrorText(error);
                     }
                 } finally {
