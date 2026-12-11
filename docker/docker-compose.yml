@@ -41,7 +41,7 @@ services:
       # hold the credentials and their key. See docs/securite.md
       # CARBURE_SECRET_KEY: ${CARBURE_SECRET_KEY}
     volumes:
-      - ../data:/data
+      - carbure-data:/data
     depends_on:
       db:
         condition: service_healthy
@@ -68,3 +68,4 @@ services:
 
 volumes:
   carbure-db:
+  carbure-data:
