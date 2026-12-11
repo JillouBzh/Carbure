@@ -41,6 +41,10 @@ try {
     Config::set('woob_path', Setup::defaultWoobPath($root));
 }
 
+// The modules from a local directory (woob_repository = file://...): point woob at it
+// before its first run, else woob would create its own list with the official repository
+WoobRepository::ensureSourcesList();
+
 try {
     $result = WoobRepository::trustOfficial(fn(string $line) => fwrite(STDERR, "$line\n"));
 } catch (Throwable $e) {

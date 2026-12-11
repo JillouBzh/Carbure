@@ -98,6 +98,7 @@ final class Woob {
      */
     public static function path(bool $refresh = false): string
     {
+        WoobRepository::ensureSourcesList();
         if (!$refresh) {
             WoobRepository::requireTrustBeforeFirstRun();
         }
