@@ -8,7 +8,10 @@
  *        fake-woob.php bank list [-b <backend>] -f json (two accounts, "none": no account; "2fa" or
  *                                                          a bank added with the login "2fa": a
  *                                                          two-factor authentication first, only
- *                                                          on a terminal)
+ *                                                          on a terminal; "sms" or a bank added
+ *                                                          with the login "sms": a code received
+ *                                                          by SMS asked on the terminal, answered
+ *                                                          by POST /bank/backend/answer)
  *        fake-woob.php bank list -b <backend> -f json -s id (their ids and those of the accounts
  *                                                          below, except "unlisted@<backend>")
  *        fake-woob.php config info <module> -f json       (settings once installed, like woob 3.7)
@@ -132,12 +135,24 @@ if (($argv[1] ?? '') === 'config' && $type === 'modules') {
 
 if (($argv[1] ?? '') === 'config' && $type === 'list') {
     // One JSON object per line, with the (secret) configuration that must not leak;
-    // the backends removed by "config remove" are no longer listed
+    // the backends removed by "config remove" are no longer listed, the ones added
+    // in the file of the backends are listed as well, like woob reads them
     $removed = file(fake_woob_file('removed'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    $listed = ['bnp', 'cic_pro'];
     foreach ([['bnp', 'bnp', 'login=12345678, password=*****'], ['cic_pro', 'cic', 'login=jdoe, password=*****']] as [$name, $module, $configuration]) {
         if (!in_array($name, $removed, true)) {
             echo json_encode(['Name' => $name, 'Module' => $module, 'Configuration' => $configuration]) . "\n";
         }
+    }
+    $file = getenv('WOOB_BACKENDS') ?: fake_woob_file('backends');
+    $sections = is_file($file) ? parse_ini_file($file, true, INI_SCANNER_RAW) : [];
+    foreach ($sections ?: [] as $name => $params) {
+        if (!is_array($params) || in_array((string)$name, $listed, true) || in_array((string)$name, $removed, true)) {
+            continue;
+        }
+        $listed[] = (string)$name;
+        // The configuration is never shown: the file holds the credentials
+        echo json_encode(['Name' => $name, 'Module' => $params['_module'] ?? $name, 'Configuration' => 'login=…, password=*****']) . "\n";
     }
     exit(0);
 }
@@ -244,6 +259,20 @@ if (($argv[1] ?? '') === 'bank' && $type === 'list') {
         // carbure-fake-woob-validated (30 s at most), as woob waits for the bank app
         for ($i = 0; is_file(fake_woob_file('2fa-wait')) && !is_file(fake_woob_file('validated')) && $i < 300; $i++) {
             usleep(100000);
+        }
+    }
+    // A bank that asks for a code received by SMS (the answer typed in the portal): the
+    // backend "sms", or a bank added with the login "sms". On a terminal, the code is
+    // asked and the run ends without accounts; when it is already in the settings of the
+    // backend (POST /bank/backend/answer), the run answers by itself and succeeds.
+    if ($backend === 'sms' || ($backend === ($added['backend'] ?? null) && ($added['params']['login'] ?? '') === 'sms')) {
+        if (($added['params']['otp_code'] ?? '') === '') {
+            if (!stream_isatty(STDOUT)) {
+                fwrite(STDERR, "Error($backend): You have to run bank in interactive mode to perform a two-factor authentication\n");
+                exit(1);
+            }
+            echo "[otp_code] Entrez le code reçu au 06 XX XX XX 24 (hidden input)\n";
+            exit(0);
         }
     }
     if ($backend === 'forbidden') {

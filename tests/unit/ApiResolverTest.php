@@ -159,6 +159,7 @@ class ApiResolverTest extends TestCase
         'POST /backup/import' => 'admin',
         'POST /bank' => 'admin',
         'POST /bank/backend' => 'admin',
+        'POST /bank/backend/answer' => 'admin',
         'POST /bank/manual' => 'admin',
         'POST /budget' => 'user',
         'POST /budget/copy' => 'user',

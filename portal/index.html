@@ -4390,6 +4390,20 @@
                             <span class="material-icons inline-icon" aria-hidden="true">sms</span>
                             {{ discoverMessage }}
                         </p>
+                        <!-- The bank asks for a value (a code received by SMS): answered here,
+                             kept for the next run of woob -->
+                        <form v-if="discoverQuestion" class="discover-answer" @submit.prevent="answerDiscoverQuestion">
+                            <div class="form-group">
+                                <label for="discover-answer-input">{{ discoverQuestion.label }}</label>
+                                <div class="discover-answer-row">
+                                    <input id="discover-answer-input" v-model="discoverAnswer" required
+                                           :type="discoverQuestion.masked ? 'password' : 'text'" autocomplete="off" />
+                                    <button type="submit" class="btn-secondary" :disabled="!discoverAnswer">
+                                        {{ t('discoverAnswerSend') }}
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
                     </template>
                     <div v-else-if="discoverError" class="sync-step-error discover-error" role="alert">
                         {{ discoverError }}

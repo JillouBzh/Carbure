@@ -1076,6 +1076,19 @@ export function createApiService(baseUrl, authenticated = false, onUnauthorized 
     }
 
     /**
+     * Answer of the user to a question asked by the bank during a run (a code received
+     * by SMS): stored in the settings of the bank connection, read by woob at its next run
+     * @param {string} backend - Bank connection (woob backend)
+     * @param {string} key - Name of the setting asked by the bank (sca_code...)
+     * @param {string} value - The answer
+     * @returns {Promise<boolean>} True once stored
+     */
+    async function answerBankQuestion(backend, key, value) {
+        await request(`${baseUrl}/bank/backend/answer`, { backend, key, value }, 'Failed to answer the bank');
+        return true;
+    }
+
+    /**
      * Starts a bank synchronization and reports each progress message.
      * The API answers with Server-Sent Events: "data: <message>" blocks, and
      * ": heartbeat" comments while woob is working.
@@ -1784,6 +1797,7 @@ export function createApiService(baseUrl, authenticated = false, onUnauthorized 
         deleteBankAccount,
         discoverBankAccounts,
         discoverBankAccountsInteractive,
+        answerBankQuestion,
         fetchBankBackends,
         fetchBankModules,
         fetchBankModuleFields,

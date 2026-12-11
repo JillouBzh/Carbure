@@ -98,6 +98,9 @@ export function createAccountsModule(getApiService) {
                 // The bank asks a two-factor authentication, and its last message
                 discoverTwoFactor: false,
                 discoverMessage: null,
+                discoverQuestion: null,
+                discoverAnswer: '',
+                discoverRun: 0,
                 // Interactive listing of the accounts, stopped when the modal is closed
                 discoverAbort: null,
                 followingAccounts: false,
@@ -600,6 +603,8 @@ export function createAccountsModule(getApiService) {
                 this.discoverError = null;
                 this.discoverTwoFactor = false;
                 this.discoverMessage = null;
+                this.discoverQuestion = null;
+                this.discoverAnswer = '';
                 this.showAddAccountsModal = true;
                 if (accounts) {
                     this.showDiscovered(accounts);
@@ -607,6 +612,7 @@ export function createAccountsModule(getApiService) {
                 }
                 this.discoveredAccounts = [];
                 this.discovering = true;
+                const run = ++this.discoverRun;
                 try {
                     let found;
                     try {
@@ -618,7 +624,7 @@ export function createAccountsModule(getApiService) {
                         }
                         found = await this.discoverWithTwoFactor(backend);
                     }
-                    if (this.showAddAccountsModal && this.addAccountsBackend === backend) {
+                    if (run === this.discoverRun && this.showAddAccountsModal && this.addAccountsBackend === backend) {
                         this.showDiscovered(found);
                     }
                 } catch (error) {
@@ -626,14 +632,19 @@ export function createAccountsModule(getApiService) {
                         this.discoverError = this.apiErrorText(error);
                     }
                 } finally {
-                    this.discovering = false;
-                    this.discoverAbort = null;
+                    // A new listing may have been started by the answer of a question
+                    if (run === this.discoverRun) {
+                        this.discovering = false;
+                        this.discoverAbort = null;
+                    }
                 }
             },
 
             /**
              * Accounts of a bank that asks a two-factor authentication: woob waits for the
-             * approval in the bank app, its messages are shown in the modal
+             * approval in the bank app, its messages are shown in the modal; when it asks
+             * for a value (a code received by SMS), an input collects it, stored for the
+             * next run of woob
              * @param {string} backend - woob backend (bank connection)
              * @returns {Promise<Array>} Accounts found by woob
              */
@@ -642,7 +653,62 @@ export function createAccountsModule(getApiService) {
                 this.discoverAbort = new AbortController();
                 return getApiService().discoverBankAccountsInteractive(backend, message => {
                     this.discoverMessage = message;
+                    const asked = message.match(/^\[([a-z_][a-z0-9_]*)\] (.+?)(?: \(hidden input\))?$/);
+                    if (asked) {
+                        this.discoverQuestion = { key: asked[1], label: asked[2], masked: message.endsWith(' (hidden input)') };
+                        this.discoverAnswer = '';
+                    }
                 }, this.discoverAbort.signal);
+            },
+
+            /**
+             * Sends the answer of the user to the question of the bank, and lists the
+             * accounts again: woob reads it at its next run. The run that asked the
+             * question was waiting for it: it is stopped, and the listing starts again as
+             * soon as its lock is released (it may take a few seconds: the answer is
+             * retried while the previous run ends)
+             * @returns {Promise<void>}
+             */
+            async answerDiscoverQuestion() {
+                const backend = this.addAccountsBackend;
+                const question = this.discoverQuestion;
+                if (!backend || !question || this.discoverAnswer === '') {
+                    return;
+                }
+                await getApiService().answerBankQuestion(backend, question.key, this.discoverAnswer);
+                this.discoverQuestion = null;
+                this.discoverMessage = null;
+                this.discovering = true;
+                const run = ++this.discoverRun;
+                try {
+                    let found = null;
+                    for (let attempt = 0; found === null; attempt++) {
+                        if (this.discoverAbort) {
+                            this.discoverAbort.abort();
+                        }
+                        try {
+                            found = await this.discoverWithTwoFactor(backend);
+                        } catch (error) {
+                            if (error.name === 'AbortError' || attempt >= 5
+                                    || !String(error.message).includes('synchronization in progress')) {
+                                throw error;
+                            }
+                            await new Promise(resolve => setTimeout(resolve, 1500));
+                        }
+                    }
+                    if (run === this.discoverRun && this.showAddAccountsModal && this.addAccountsBackend === backend) {
+                        this.showDiscovered(found);
+                    }
+                } catch (error) {
+                    if (error.name !== 'AbortError') {
+                        this.discoverError = this.apiErrorText(error);
+                    }
+                } finally {
+                    if (run === this.discoverRun) {
+                        this.discovering = false;
+                        this.discoverAbort = null;
+                    }
+                }
             },
 
             /**

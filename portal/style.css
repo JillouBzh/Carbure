@@ -10268,3 +10268,24 @@ h4.detail-section-title {
     color: inherit;
     text-decoration: underline;
 }
+
+/* The answer to a question of the bank (a code received by SMS), in the listing of
+   its accounts: the input and its send button on one line */
+.discover-answer {
+    margin: 0 0 10px;
+}
+
+.discover-answer .form-group {
+    margin: 0;
+}
+
+.discover-answer-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.discover-answer-row input {
+    flex: 1;
+    min-width: 0;
+}

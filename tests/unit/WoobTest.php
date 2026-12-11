@@ -440,6 +440,67 @@ class WoobTest extends TestCase
         }
     }
 
+    public function testBackendOptionIsWrittenReplacedAndRemoved()
+    {
+        $file = Woob::backendsFile();
+        file_put_contents($file, "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n");
+        try {
+            // Written right after the header of the section, once, the other sections kept
+            Woob::setBackendOption('bnp', 'Sca_Code', '123456');
+            $this->assertSame(
+                "[bnp]\nsca_code = 123456\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
+                (string)file_get_contents($file)
+            );
+            // Replaced at the next answer
+            Woob::setBackendOption('bnp', 'sca_code', '654321');
+            $this->assertSame(
+                "[bnp]\nsca_code = 654321\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
+                (string)file_get_contents($file)
+            );
+            // Removed at the end of a run: only the settings woob describes are kept
+            Woob::removeUndescribedOptions('bnp');
+            $this->assertSame(
+                "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
+                (string)file_get_contents($file)
+            );
+            // A second removal changes nothing
+            Woob::removeUndescribedOptions('bnp');
+            $this->assertSame(
+                "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
+                (string)file_get_contents($file)
+            );
+        } finally {
+            @unlink($file);
+        }
+    }
+
+    public function testBackendOptionRefusals()
+    {
+        $file = Woob::backendsFile();
+        file_put_contents($file, "[bnp]\n_module = bnp\nlogin = 1234567890\n\n");
+        try {
+            foreach ([
+                ['unknown', 'sca_code', '123456', 'Bank unknown not configured in woob'],
+                ['bnp', 'log in', '123456', 'Invalid bank, setting or answer of a question of a bank'],
+                ['bnp', 'sca_code', "1\n[other]", 'Invalid bank, setting or answer of a question of a bank'],
+                // woob would run it as a command to get the value
+                ['bnp', 'sca_code', '`touch /tmp/x`', 'Invalid bank, setting or answer of a question of a bank'],
+                ['bnp', 'sca_code', '', 'Invalid bank, setting or answer of a question of a bank'],
+            ] as [$backend, $key, $value, $message]) {
+                try {
+                    Woob::setBackendOption($backend, $key, $value);
+                    $this->fail("Answered $backend ($key)");
+                } catch (Exception $e) {
+                    $this->assertSame($message, $e->getMessage());
+                }
+            }
+            // Nothing written
+            $this->assertSame("[bnp]\n_module = bnp\nlogin = 1234567890\n\n", (string)file_get_contents($file));
+        } finally {
+            @unlink($file);
+        }
+    }
+
     public function testAddBackendRefusals()
     {
         $file = Woob::backendsFile();

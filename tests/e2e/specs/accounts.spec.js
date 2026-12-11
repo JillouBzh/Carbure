@@ -279,6 +279,31 @@ test('approves the strong authentication asked by a bank', async ({ adminPage: p
     await expect(account(page, '2fa@bank').locator('.account-sync-state')).toHaveText(tr('lastSync_OK'));
 });
 
+test('answers the code by SMS asked by a bank to list its accounts', async ({ adminPage: page, api }) => {
+    // A bank that asks for a code received by SMS (the backend "sms" of the fake woob)
+    const created = await api.post('/api/bank/backend', {
+        data: { module: 'bnp', backend: 'sms', label: 'BNP SMS', settings: { login: 'sms', password: '123456' } }
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    await openTab(page, tr('tabAccounts'));
+
+    // The listing of its accounts: woob asks for the code received by SMS, the portal
+    // offers to type it
+    await page.getByRole('button', { name: 'BNP SMS (sms)' }).click();
+    const add = page.getByRole('dialog', { name: tr('addAccountsTitle', { bank: 'BNP SMS (sms)' }) });
+    const answer = add.getByLabel('Entrez le code reçu au 06 XX XX XX 24');
+    await expect(answer).toBeVisible();
+    await expect(add.getByRole('button', { name: tr('discoverAnswerSend') })).toBeDisabled();
+    await answer.fill('654321');
+    await expect(add.getByRole('button', { name: tr('discoverAnswerSend') })).toBeEnabled();
+    await add.getByRole('button', { name: tr('discoverAnswerSend') }).click();
+
+    // woob answers by itself at the next run: the accounts are listed, and the code is
+    // removed from the settings of the backend (a code received by SMS is single use)
+    await expect(add.getByRole('checkbox')).toHaveCount(2);
+    expect(fs.readFileSync(woobFile('carbure-fake-woob-backends'), 'utf8')).not.toContain('otp_code');
+});
+
 test('stops following an account', async ({ adminPage: page }) => {
     await openTab(page, tr('tabAccounts'));
     await account(page, 'fail@bank').getByRole('button', { name: tr('deleteAccount') }).click();

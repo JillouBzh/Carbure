@@ -243,6 +243,163 @@ final class Woob {
     }
 
     /**
+     * Answer of the user to a question asked by a bank during a run (a code received by
+     * SMS, for a two-factor authentication): written in the settings of the backend, where
+     * the module reads it at its next run. woob only asks the settings it cannot keep
+     * (ValueTransient, left out of "config info") and never writes them back: they are
+     * removed from the file once the run is over (removeUndescribedOptions()).
+     *
+     * @param string $backend Name of the woob backend
+     * @param string $key     Name of the setting asked by the bank, as woob showed it (sca_code)
+     * @param string $value   The answer of the user
+     * @return void
+     * @throws Exception If the names or the value cannot be written, the backend is unknown,
+     *                   or the file of the banks cannot be written
+     */
+    public static function setBackendOption(string $backend, string $key, string $value): void
+    {
+        $key = strtolower(trim($key));
+        $value = trim($value);
+        if (!preg_match(self::BACKEND_NAME, $backend) || !preg_match('/^[a-z_][a-z0-9_]{0,99}$/', $key)
+                || $value === '' || preg_match(self::UNSAFE_SETTING, $value)) {
+            throw new Exception("Invalid bank, setting or answer of a question of a bank");
+        }
+        // Same checks as before running woob (repository trusted, file readable by its owner only)
+        self::path();
+        $file = self::backendsFile();
+        // Encrypted when a key is configured, as any credential of the file
+        $line = $key . ' = ' . (Secret::available() ? self::encryptedSetting($value) : $value);
+        $written = self::lockedBackends($file, false, function (string $content) use ($file, $backend, $key, $line): void {
+            $new = self::withSettingLine($content, $backend, $key, $line);
+            if ($new !== $content) {
+                self::replaceBackends($file, $new);
+            }
+        });
+        if ($written === false) {
+            throw new Exception("The file of the banks does not exist: $file");
+        }
+    }
+
+    /**
+     * Settings of the backend of a bank that woob does not describe ("config info": the
+     * values it cannot keep, asked at each run) removed from the file of the banks: an
+     * answer written for a run must not be read again at the next one (a code received by
+     * SMS is single use, and a stale one would fail the next logins).
+     *
+     * @param string $backend Name of the woob backend
+     * @return void
+     */
+    public static function removeUndescribedOptions(string $backend): void
+    {
+        if (!preg_match(self::BACKEND_NAME, $backend)) {
+            return;
+        }
+        $file = self::backendsFile();
+        $content = @file_get_contents($file);
+        if ($content === false || !str_contains($content, "[$backend]")) {
+            return;
+        }
+        $span = self::sectionSpan($content, $backend);
+        if ($span === null) {
+            return;
+        }
+        preg_match('/^_module = ([^\n\r]+)/m', substr($content, $span[0], $span[1] - $span[0]), $module);
+        if (!isset($module[1])) {
+            return;
+        }
+        try {
+            $described = array_map('strtolower', array_merge(['_module'],
+                array_column(self::moduleFields(trim($module[1]))['fields'], 'key')));
+        } catch (Exception $e) {
+            // The settings of the module are not described (module missing?): the answers
+            // are kept, the file is left as it is
+            Logger::warn("The answers of the bank $backend are kept, its settings cannot be described: " . $e->getMessage());
+            return;
+        }
+        self::lockedBackends($file, false, function (string $current) use ($file, $backend, $described): void {
+            $new = self::withoutUndescribedLines($current, $backend, $described);
+            if ($new !== $current) {
+                self::replaceBackends($file, $new);
+            }
+        });
+    }
+
+    /**
+     * Span of the section of a backend in the file of the banks, from its header to the
+     * next one (or the end of the file).
+     *
+     * @param string $content The content of the file
+     * @param string $backend Name of the woob backend
+     * @return array{int, int}|null The offset of the header and the one of the section end
+     */
+    private static function sectionSpan(string $content, string $backend): ?array
+    {
+        if (!preg_match('/^\[' . preg_quote($backend, '/') . '\][ \t]*\r?$/m', $content, $header, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+        $start = (int)$header[0][1];
+        $end = $start + strlen((string)$header[0][0]);
+        $next = preg_match('/^\[[^\n]*\][ \t]*\r?$/m', $content, $following, PREG_OFFSET_CAPTURE, $end)
+            ? (int)$following[0][1] : strlen($content);
+        return [$start, $next];
+    }
+
+    /**
+     * Content of the file of the banks with one setting of a backend written: its line
+     * replaced, or inserted right after the header of the section.
+     *
+     * @param string $content The current content
+     * @param string $backend Name of the woob backend
+     * @param string $key     Lowercase name of the setting
+     * @param string $line    The whole line to write ("key = value")
+     * @return string The new content, unchanged if the line is already the one of the setting
+     * @throws Exception If the backend is not in the file
+     */
+    private static function withSettingLine(string $content, string $backend, string $key, string $line): string
+    {
+        $span = self::sectionSpan($content, $backend);
+        if ($span === null) {
+            throw new Exception("Bank $backend not configured in woob");
+        }
+        [$start, $end] = $span;
+        $section = substr($content, $start, $end - $start);
+        if (preg_match('/^' . $key . ' = /m', $section)) {
+            $updated = (string)preg_replace_callback('/^' . $key . ' = [^\n]*\r?$/m', fn() => $line, $section, 1);
+        } else {
+            // Right after the header of the section (the first line of the span)
+            $at = (int)strpos($section, "\n") + 1;
+            $updated = substr($section, 0, $at) . $line . "\n" . substr($section, $at);
+        }
+        return substr($content, 0, $start) . $updated . substr($content, $end);
+    }
+
+    /**
+     * Content of the file of the banks with the settings of a backend that are not in the
+     * described ones removed from its section (their lines, not the other ones).
+     *
+     * @param string $content   The current content
+     * @param string $backend   Name of the woob backend
+     * @param list<string> $described The lowercase names of the settings woob describes
+     * @return string The new content, unchanged when nothing is removed
+     */
+    private static function withoutUndescribedLines(string $content, string $backend, array $described): string
+    {
+        $span = self::sectionSpan($content, $backend);
+        if ($span === null) {
+            return $content;
+        }
+        [$start, $end] = $span;
+        $kept = [];
+        foreach (preg_split('/\n/', substr($content, $start, $end - $start)) ?: [] as $line) {
+            preg_match('/^([A-Za-z0-9_]+) = /', $line, $key);
+            if ($line === '' || !isset($key[1]) || in_array(strtolower((string)$key[1]), $described, true)) {
+                $kept[] = $line;
+            }
+        }
+        return substr($content, 0, $start) . implode("\n", $kept) . substr($content, $end);
+    }
+
+    /**
      * Content of each section (backend) of a configuration file of woob.
      *
      * @param string $content The content of the file
@@ -1337,7 +1494,11 @@ final class Woob {
             $line = substr($buffer, 0, $end);
             $line = trim(preg_replace('/\e\[[0-9;?]*[A-Za-z]/', '', $line) ?? $line);
             $buffer = substr($buffer, $end + 1);
-            if ($line !== '' && (!$data || ($line[0] !== '[' && $line[0] !== '{'))) {
+            // The lines starting with [ or { are the data (JSON), unless they are a
+            // question asked by the bank on a terminal ("[sca_code] Entrez le code
+            // reçu au 06… (hidden input)"): no JSON starts with a lowercase name
+            if ($line !== '' && (!$data || ($line[0] !== '[' && $line[0] !== '{')
+                    || preg_match('/^\[[a-z_][a-z0-9_]*\] /', $line))) {
                 $onMessage(mb_substr($line, 0, $maxLength));
             }
         }

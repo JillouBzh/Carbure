@@ -409,6 +409,17 @@ test('the menus, modals and the synchronization log are readable', async ({ admi
     await page.unroute(discoverBnp);
     await page.unroute(interactiveBnp);
 
+    // A bank asking for a code received by SMS: the input of its answer
+    const interactiveSms = url => url.pathname.endsWith('/api/bank/discover/interactive') && url.searchParams.get('backend') === 'bnp';
+    await page.route(interactiveSms, route => route.continue({ url: route.request().url().replace('backend=bnp', 'backend=sms') }));
+    await page.getByRole('button', { name: tr('addAccountsTo', { bank: 'BNP Paribas (bnp)' }) }).click();
+    const answer = add.getByLabel('Entrez le code reçu au 06 XX XX XX 24');
+    await expect(answer).toBeVisible();
+    problems.push(...await contrastProblems(page, tr('addAccountsTitle', { bank: 'BNP Paribas (bnp)' })));
+    await page.keyboard.press('Escape');
+    await expect(add).toHaveCount(0);
+    await page.unroute(interactiveSms);
+
     await page.getByRole('button', { name: tr('renameBankConnectionOf', { bank: 'BNP Paribas (bnp)' }) }).click();
     const rename = page.getByRole('dialog', { name: tr('renameBankConnection') });
     await expect(rename).toBeVisible();

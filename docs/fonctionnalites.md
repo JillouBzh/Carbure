@@ -64,6 +64,10 @@ bancaire tiers, pas de cloud. Les modules woob couvrent surtout les **banques fr
   **ajouter des comptes** parmi ceux que woob liste (`woob bank list -b <banque>`, avec leur
   libellé et leur solde) : on coche ceux à suivre et ils sont ajoutés d'un coup. Seul un
   compte trouvé par woob peut être suivi.
+- **Authentification forte par code reçu** (SMS…) : quand la banque demande un code au
+  moment de lister ses comptes, le portail l'affiche et propose de le saisir ; la réponse
+  est gardée pour la course suivante de woob (qui répond alors à la banque), puis effacée :
+  un code reçu ne sert qu'une fois.
 - **Plusieurs connexions** à une même banque (compte joint, professionnel…), chacune avec
   ses identifiants ; une connexion et un compte suivi peuvent recevoir un **nom lisible**
   (« Compte joint »). **Supprimer une connexion** fait oublier ses identifiants à woob et ne
