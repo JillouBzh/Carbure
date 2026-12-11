@@ -68,11 +68,19 @@ from a branch of your own woob fork, set in `docker/.env`:
 `WOOB_REPO=owner/woob` (GitHub repository) or a full URL
 (`https://gitlab.com/…/woob.git`), and `WOOB_REF=branch`, then
 `docker compose build` (or `./start.sh --build`): woob is then installed with `pip`
-from that repository. Without these variables, the PyPI version is used. For the
-modules, also point the
+from that repository. Without these variables, the PyPI version is used. To use the
+modules of the branch too, point the
 `woob_repository` of `conf/prod.ini` to your modules repository: its keyring must be
 approved by an administrator at the first start (admin banner), like any other
 modules repository.
+
+When the image is built from a fork (`WOOB_REPO`/`WOOB_REF`), its `modules/` tree is
+bundled too (`/opt/woob-fork-modules` in the image): at the start, Carbure declares
+this local repository itself (`woob_repository=file:///opt/woob-fork-modules/`) and
+points woob at it. The modules are loaded **in place** from your branch — for a local
+repository, woob builds its index itself and checks no keyring — with no manual step:
+no clone, no `sources.list`, no approval. The Accounts page shows the
+`file:///opt/woob-fork-modules/` repository once the container is started.
 
 - On first launch, the image is built (a few minutes for woob) and the database
   receives the end-to-end test dataset (`tests/e2e/server/seed.php`): a

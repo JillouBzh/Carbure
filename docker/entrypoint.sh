@@ -13,6 +13,15 @@ chown -R www-data:www-data /data
 # copied into a NAS shared folder; a copied folder may also have lost its owner rights.
 chmod -R u+rwX,go-rwx /data/woob 2>/dev/null || true
 
+# Modules of a woob fork bundled in the image (/opt/woob-fork-modules, built from
+# WOOB_REPO/WOOB_REF): Carbure uses them in place, as a local repository (file://),
+# instead of the official one. Declared once in the configuration of the instance
+if [ -n "$(ls -A /opt/woob-fork-modules 2>/dev/null)" ] && [ -f /data/conf/prod.ini ] \
+        && ! grep -qs '^woob_repository=' /data/conf/prod.ini; then
+    echo "Carbure: using the woob modules bundled in the image (/opt/woob-fork-modules)" >&2
+    echo "woob_repository=file:///opt/woob-fork-modules/" >> /data/conf/prod.ini
+fi
+
 # Address of the client given by the trusted reverse proxies (TRUSTED_PROXIES; unset:
 # private networks and loopback, empty or "none": no proxy), for the rate limit of the
 # logins, the access log and PHP. In /run: written even in a read-only container (demo).

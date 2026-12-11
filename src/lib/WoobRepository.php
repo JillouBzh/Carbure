@@ -85,12 +85,52 @@ final class WoobRepository {
     }
 
     /**
-     * Whether woob already trusts the keyring of its repository.
+     * Whether the repository of the modules is a local directory (woob_repository set to
+     * a file:// URL, the modules bundled in the image): woob builds the index of a local
+     * repository itself, loads its modules in place and checks no keyring for it.
+     *
+     * @return bool
+     */
+    public static function isLocal(): bool
+    {
+        return str_starts_with(self::repository(), 'file://');
+    }
+
+    /**
+     * Point woob at the repository of the configuration: with a local repository
+     * (woob_repository = file://...), write it into the sources.list of woob, which it
+     * would otherwise create itself with the official repository at its first run.
+     * Nothing to do otherwise: the official list is the one of woob.
+     *
+     * @return void
+     */
+    public static function ensureSourcesList(): void
+    {
+        if (!self::isLocal()) {
+            return;
+        }
+        $sources = self::$sourcesList ?? rtrim((string)Woob::home(), '/') . '/.config/woob/sources.list';
+        if (!is_dir(dirname($sources)) && !@mkdir(dirname($sources), 0700, true)) {
+            Logger::warn("The configuration of woob cannot be written: " . dirname($sources));
+            return;
+        }
+        $content = self::repository() . "\n";
+        if ((string)@file_get_contents($sources) !== $content) {
+            @file_put_contents($sources, $content, LOCK_EX);
+        }
+    }
+
+    /**
+     * Whether woob already trusts the keyring of its repository. A local repository
+     * (file://) needs no keyring: woob checks none for its modules.
      *
      * @return bool
      */
     public static function isTrusted(): bool
     {
+        if (self::isLocal()) {
+            return true;
+        }
         return self::trustedKeyring() !== null;
     }
 
@@ -104,6 +144,9 @@ final class WoobRepository {
      */
     public static function requireTrustBeforeFirstRun(): void
     {
+        if (self::isLocal()) {
+            return;
+        }
         $sources = self::$sourcesList ?? rtrim((string)Woob::home(), '/') . '/.config/woob/sources.list';
         if (!is_file($sources) && !self::isTrusted()) {
             throw new Error(self::TRUST_FIRST, 409);
@@ -121,6 +164,9 @@ final class WoobRepository {
      */
     public static function status(): array
     {
+        if (self::isLocal()) {
+            return ['repository' => self::repository(), 'trusted' => true, 'fingerprint' => null, 'error' => null];
+        }
         $trusted = self::trustedKeyring();
         if ($trusted !== null) {
             return ['repository' => self::repository(), 'trusted' => true, 'fingerprint' => sha1_file($trusted) ?: null, 'error' => null];
@@ -133,7 +179,8 @@ final class WoobRepository {
      * Update the repositories and the bank modules of woob ("woob config update"). While
      * no keyring is trusted, woob is started only if the fingerprint confirmed by the
      * administrator is the one of the keyring Carbure downloads (woob would trust any
-     * keyring by itself), and the keyring woob stored must be that one.
+     * keyring by itself), and the keyring woob stored must be that one. A local
+     * repository (file://) needs none of it: woob is updated right away.
      *
      * @param string|null $fingerprint Fingerprint confirmed by the administrator (null: none)
      * @param callable    $onMessage   Receives each line written by woob
@@ -145,6 +192,11 @@ final class WoobRepository {
      */
     public static function update(?string $fingerprint, callable $onMessage, ?string $pinned = null): array
     {
+        if (self::isLocal()) {
+            // A local repository: woob builds its index itself and checks no keyring
+            [$code, $output] = self::run($onMessage);
+            return self::result($code, $output);
+        }
         $confirmed = $fingerprint === null ? null : strtolower(trim($fingerprint));
         $trusted = self::isTrusted();
         $check = $trusted ? null : self::checkConfirmed($confirmed, $pinned);
@@ -158,6 +210,18 @@ final class WoobRepository {
                 return $stored;
             }
         }
+        return self::result($code, $output);
+    }
+
+    /**
+     * The result of a run of "woob config update".
+     *
+     * @param int $code The exit code of woob
+     * @param string $output Its whole output
+     * @return array{updated: bool, asked: null, refused: bool, message: string}
+     */
+    private static function result(int $code, string $output): array
+    {
         $lines = array_values(array_filter(array_map('trim', preg_split('/[\r\n]+/', $output) ?: [])));
         $updated = $code === 0 && !preg_match(self::FAILURE, $output);
         return ['updated' => $updated, 'asked' => null, 'refused' => false, 'message' => (string)end($lines)];

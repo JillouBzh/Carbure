@@ -68,10 +68,18 @@ construire avec une branche de votre fork de woob, posez dans `docker/.env` :
 `WOOB_REPO=propriétaire/woob` (dépôt GitHub) ou une URL complète
 (`https://gitlab.com/…/woob.git`), et `WOOB_REF=branche`, puis `docker compose build`
 (ou `./start.sh --build`) : woob est alors installé avec `pip` depuis le dépôt. Sans
-ces variables, la version PyPI est utilisée. Pour les modules, pointez ensuite
-`woob_repository` de `conf/prod.ini` vers votre dépôt de modules : son keyring doit
-être approuvé par un administrateur au premier démarrage (bannière admin), comme pour
-tout autre dépôt de modules.
+ces variables, la version PyPI est utilisée. Pour utiliser aussi les modules de la
+branche, pointez `woob_repository` de `conf/prod.ini` vers votre dépôt de modules : son
+keyring doit être approuvé par un administrateur au premier démarrage (bannière admin),
+comme pour tout autre dépôt de modules.
+
+Quand l'image est construite depuis un fork (`WOOB_REPO`/`WOOB_REF`), son arbre
+`modules/` est embarqué aussi (`/opt/woob-fork-modules` dans l'image) : au démarrage,
+Carbure déclare lui-même ce dépôt local (`woob_repository=file:///opt/woob-fork-modules/`)
+et pointe woob dessus. Les modules sont chargés **en place** depuis votre branche — pour
+un dépôt local, woob construit son index tout seul et ne vérifie aucun keyring — sans
+aucune étape manuelle : ni clone, ni `sources.list`, ni approbation. La page Comptes
+affiche le dépôt `file:///opt/woob-fork-modules/` une fois le conteneur démarré.
 
 - Au premier lancement, l'image est construite (quelques minutes pour woob) et la base
   reçoit le jeu de données des tests de bout en bout (`tests/e2e/server/seed.php`) : un

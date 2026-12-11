@@ -88,6 +88,34 @@ class WoobRepositoryTest extends TestCase
         $this->assertFalse(WoobRepository::isTrusted());
     }
 
+    public function testLocalRepositoryNeedsNoKeyring()
+    {
+        $dir = carbure_test_tmp('carbure-local-modules');
+        @mkdir($dir, 0777, true);
+        $repository = Config::get('woob_repository');
+        Config::set('woob_repository', 'file://' . $dir);
+        try {
+            $this->assertTrue(WoobRepository::isLocal());
+            // woob checks no keyring for a local repository
+            $this->assertTrue(WoobRepository::isTrusted());
+            $status = WoobRepository::status();
+            $this->assertSame('file://' . $dir . '/', $status['repository']);
+            $this->assertTrue($status['trusted']);
+            $this->assertNull($status['fingerprint']);
+            $this->assertNull($status['error']);
+            // woob is pointed at the local repository
+            WoobRepository::ensureSourcesList();
+            $this->assertSame('file://' . $dir . "/\n", (string)file_get_contents(WoobRepository::$sourcesList));
+            // The update runs woob, without any keyring ceremony
+            [$result, $lines] = $this->update(null);
+            $this->assertTrue($result['updated'], (string)$result['message']);
+            $this->assertFalse($result['refused']);
+            $this->assertNotSame([], $lines);
+        } finally {
+            Config::set('woob_repository', $repository);
+        }
+    }
+
     public function testWoobNotStartedWithoutTheConfirmedFingerprint()
     {
         // woob would trust any keyring by itself (no terminal): it is not even started

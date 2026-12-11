@@ -10,7 +10,8 @@ FROM php:8.5.13-fpm-alpine AS woob
 ARG WOOB_VERSION=3.7
 # woob from a fork instead of the PyPI release: set both to build from a branch of
 # your own woob (WOOB_REPO=owner/repo on GitHub, or a full https URL for GitLab and
-# others; WOOB_REF=branch, in docker/.env)
+# others; WOOB_REF=branch, in docker/.env). The bank modules of the fork are bundled
+# in the image and used in place by woob at run time (local file:// repository).
 ARG WOOB_REPO=""
 ARG WOOB_REF=""
 
@@ -19,6 +20,19 @@ ARG WOOB_REF=""
 # hadolint ignore=DL3018
 RUN apk add --no-cache python3 python3-dev build-base libffi-dev libxml2-dev libxslt-dev \
         jpeg-dev zlib-dev git
+
+# A fork: cloned once, its modules kept for the final image (woob builds the index of
+# a local repository itself). From PyPI otherwise: an empty /fork-modules, so that the
+# COPY of the final stage always applies
+RUN mkdir -p /fork-modules \
+    && if [ -n "${WOOB_REPO}" ] && [ -n "${WOOB_REF}" ]; then \
+        case "${WOOB_REPO}" in \
+            https://*|http://*|git@*) woob_url="${WOOB_REPO}";; \
+            *) woob_url="https://github.com/${WOOB_REPO}";; \
+        esac; \
+        git clone --depth 1 --branch "${WOOB_REF}" "${woob_url}" /woob-src; \
+        cp -a /woob-src/modules/. /fork-modules/; \
+    fi
 
 # woob in a virtual environment, with the Python packages that bank modules need and woob
 # never installs itself (it refuses to load a module missing one): curl_cffi (BNP),
@@ -29,12 +43,8 @@ RUN apk add --no-cache python3 python3-dev build-base libffi-dev libxml2-dev lib
 # (pip and setuptools of the venv are upgraded: older versions have known vulnerabilities)
 RUN python3 -m venv /opt/woob \
     && /opt/woob/bin/pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=78.1.1" \
-    && case "${WOOB_REPO}" in \
-        https://*|http://*|git@*) woob_url="${WOOB_REPO}";; \
-        *) woob_url="https://github.com/${WOOB_REPO}";; \
-    esac \
-    && if [ -n "${WOOB_REPO}" ] && [ -n "${WOOB_REF}" ]; then \
-        /opt/woob/bin/pip install --no-cache-dir "woob @ git+${woob_url}@${WOOB_REF}"; \
+    && if [ -d /woob-src ]; then \
+        /opt/woob/bin/pip install --no-cache-dir /woob-src; \
     else \
         /opt/woob/bin/pip install --no-cache-dir "woob==${WOOB_VERSION}"; \
     fi \
@@ -75,6 +85,10 @@ RUN apk upgrade --no-cache \
     && ln -sf /dev/stderr /var/log/nginx/error.log
 
 COPY --from=woob /opt/woob /opt/woob
+# The bank modules of the woob fork (empty when built from PyPI): a local repository
+# used in place by woob, pointed there by the entrypoint and Carbure. www-data writes
+# into it (woob rebuilds its index of a local repository at each update)
+COPY --from=woob --chown=www-data:www-data /fork-modules /opt/woob-fork-modules
 # The compiled dependencies find their libraries in this image
 RUN ln -s /opt/woob/bin/woob /usr/local/bin/woob \
     && /opt/woob/bin/python -c "import curl_cffi, lxml.etree, woob, jose, chompjs, schwifty, Cryptodome"
