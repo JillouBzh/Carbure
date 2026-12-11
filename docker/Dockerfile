@@ -8,11 +8,16 @@
 FROM php:8.5.13-fpm-alpine AS woob
 
 ARG WOOB_VERSION=3.7
+# woob from a fork instead of the PyPI release: set both to build from a branch of
+# your own woob (e.g. WOOB_REPO=jillou/woob WOOB_REF=my-branch in docker/.env)
+ARG WOOB_REPO=""
+ARG WOOB_REF=""
 
-# Compilers and headers in case a dependency has no wheel for musl (Alpine)
+# Compilers and headers in case a dependency has no wheel for musl (Alpine); git to
+# install woob from a fork (WOOB_REPO/WOOB_REF)
 # hadolint ignore=DL3018
 RUN apk add --no-cache python3 python3-dev build-base libffi-dev libxml2-dev libxslt-dev \
-        jpeg-dev zlib-dev
+        jpeg-dev zlib-dev git
 
 # woob in a virtual environment, with the Python packages that bank modules need and woob
 # never installs itself (it refuses to load a module missing one): curl_cffi (BNP),
@@ -23,7 +28,12 @@ RUN apk add --no-cache python3 python3-dev build-base libffi-dev libxml2-dev lib
 # (pip and setuptools of the venv are upgraded: older versions have known vulnerabilities)
 RUN python3 -m venv /opt/woob \
     && /opt/woob/bin/pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=78.1.1" \
-    && /opt/woob/bin/pip install --no-cache-dir "woob==${WOOB_VERSION}" "curl_cffi>=0.7" \
+    && if [ -n "${WOOB_REPO}" ] && [ -n "${WOOB_REF}" ]; then \
+        /opt/woob/bin/pip install --no-cache-dir "woob @ git+https://github.com/${WOOB_REPO}@${WOOB_REF}"; \
+    else \
+        /opt/woob/bin/pip install --no-cache-dir "woob==${WOOB_VERSION}"; \
+    fi \
+    && /opt/woob/bin/pip install --no-cache-dir "curl_cffi>=0.7" \
         python-jose chompjs schwifty pycryptodomex \
     && /opt/woob/bin/python -c "import curl_cffi, lxml, woob, jose, chompjs, schwifty, Cryptodome" \
     && find /opt/woob -name "__pycache__" -type d -prune -exec rm -rf {} +

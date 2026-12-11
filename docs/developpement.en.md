@@ -61,6 +61,17 @@ There is only one application image, the production one: you develop on what wil
 shipped. Rebuilding the image (`--build`) is only needed after changing
 `docker/` (Dockerfile, nginx, PHP).
 
+### woob from a fork
+
+The image installs woob from PyPI (`WOOB_VERSION` in `docker/Dockerfile`). To build
+from a branch of your own woob fork, set `WOOB_REPO=owner/woob` and
+`WOOB_REF=branch` in `docker/.env`, then `docker compose build` (or
+`./start.sh --build`): woob is then installed with `pip` from GitHub. Without these
+variables, the PyPI version is used. For the modules, also point the
+`woob_repository` of `conf/prod.ini` to your modules repository: its keyring must be
+approved by an administrator at the first start (admin banner), like any other
+modules repository.
+
 - On first launch, the image is built (a few minutes for woob) and the database
   receives the end-to-end test dataset (`tests/e2e/server/seed.php`): a
   household with three months of transactions, budgets, rules and two accounts.
