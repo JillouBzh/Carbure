@@ -586,7 +586,17 @@ final class Woob {
 
         // Plain JSON request: no Server-Sent Events heartbeat in the output, unless streamed
         $stderr = '';
-        $stdout = self::executeWithHeartbeat($command, $stderr, $interactive, $interactive ? $onMessage : null, null, $interactive,
+        // The masked questions (a code received by SMS...) are asked by getpass on the
+        // error output: the lines in the shape of a question asked there reach the
+        // portal as well, the rest (logs, errors) stays out of the messages
+        $onError = $interactive && $onMessage !== null
+            ? function (string $line) use ($onMessage): void {
+                if (preg_match('/^\[[a-z_][a-z0-9_]*\] /', $line)) {
+                    $onMessage($line);
+                }
+            }
+            : null;
+        $stdout = self::executeWithHeartbeat($command, $stderr, $interactive, $interactive ? $onMessage : null, $onError, $interactive,
             // The answer of the user to a question of the bank (a code received by SMS) is
             // written to this file while it runs, and relayed to the standard input of woob
             $backend !== null && $interactive ? self::answerFile() : null);
@@ -1449,7 +1459,7 @@ final class Woob {
                 if ($heartbeat) {
                     Webservice::sendHeartbeat();
                 }
-                $answer = $pipes === null ? null : self::pollAnswer($pending, $flushed, $callbacks[1]);
+                $answer = $pipes === null ? null : self::pollAnswer($pending, $flushed, $callbacks);
                 if ($answer !== null && $stdin !== null) {
                     fwrite($stdin, $answer . "\n");
                 }
@@ -1469,30 +1479,33 @@ final class Woob {
 
     /**
      * Read the answer of the user (a code received by SMS...) in the file of the answers
-     * when it is there, and give the line woob waits behind (the prompt of its question,
-     * written without a new line) to the messages once, so that the portal shows it.
+     * when it is there, and give the lines woob waits behind (the prompts of its
+     * questions, written without a new line, on the output or the error output — getpass
+     * writes the masked ones to the error output) to the messages once, so that the
+     * portal shows them.
      *
-     * @param array<int, string> $pending   The output not complete yet (updated)
-     * @param array<int, bool>   $flushed   The pending lines already given (updated)
-     * @param callable|null      $onMessage Receives the pending line (the prompt)
+     * @param array<int, string>        $pending   The output not complete yet (updated)
+     * @param array<int, bool>          $flushed   The pending lines already given (updated)
+     * @param array<int, callable|null> $callbacks Receive the lines of each pipe (or null)
      * @return string|null The answer of the user, written to the stdin of woob by the caller
      */
-    private static function pollAnswer(array &$pending, array &$flushed, ?callable $onMessage): ?string
+    private static function pollAnswer(array &$pending, array &$flushed, array $callbacks): ?string
     {
         $answer = @file_get_contents(self::answerFile());
         if (is_string($answer) && trim($answer) !== '') {
             @unlink(self::answerFile());
-            // The prompt of the question, given to the messages already, is removed: the
-            // data that follows it now sits on the same line (the prompt had no new line)
-            $pending[1] = '';
+            // The prompts of the questions, given to the messages already, are removed:
+            // the data and the logs that follow them now sit on the same lines (the
+            // prompts had no new line)
+            $pending = [1 => '', 2 => ''];
             return trim($answer);
         }
-        // The line woob waits behind (the prompt of its question, written without a new
-        // line) is given to the messages once, so that the portal shows the question
-        if (!$flushed[1] && trim($pending[1]) !== '') {
-            $flushed[1] = true;
-            if ($onMessage !== null) {
-                $onMessage(trim($pending[1]));
+        foreach ([1, 2] as $index) {
+            if (!$flushed[$index] && trim($pending[$index]) !== '') {
+                $flushed[$index] = true;
+                if ($callbacks[$index] !== null) {
+                    $callbacks[$index](trim($pending[$index]));
+                }
             }
         }
         return null;

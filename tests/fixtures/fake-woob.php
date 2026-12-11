@@ -271,7 +271,10 @@ if (($argv[1] ?? '') === 'bank' && $type === 'list') {
             fwrite(STDERR, "Error($backend): You have to run bank in interactive mode to perform a two-factor authentication\n");
             exit(1);
         }
-        echo "[otp_code] Entrez le code reçu au 06 XX XX XX 24 (hidden input): ";
+        // Like getpass on a hidden input: the prompt goes to the error output, without a
+        // new line, and a warning says the input may be echoed
+        fwrite(STDERR, "[otp_code] Entrez le code reçu au 06 XX XX XX 24 (hidden input): ");
+        fwrite(STDERR, "Warning: Password input may be echoed.\n");
         // The answer typed in the portal: awaited 30 s at most (a test must not hang on
         // a broken relay)
         $read = [STDIN];
