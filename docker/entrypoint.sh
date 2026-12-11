@@ -15,11 +15,20 @@ chmod -R u+rwX,go-rwx /data/woob 2>/dev/null || true
 
 # Modules of a woob fork bundled in the image (/opt/woob-fork-modules, built from
 # WOOB_REPO/WOOB_REF): Carbure uses them in place, as a local repository (file://),
-# instead of the official one. Declared once in the configuration of the instance
-if [ -n "$(ls -A /opt/woob-fork-modules 2>/dev/null)" ] && [ -f /data/conf/prod.ini ] \
-        && ! grep -qs '^woob_repository=' /data/conf/prod.ini; then
-    echo "Carbure: using the woob modules bundled in the image (/opt/woob-fork-modules)" >&2
-    echo "woob_repository=file:///opt/woob-fork-modules/" >> /data/conf/prod.ini
+# instead of the official one. At every start, before woob runs: the copies installed
+# earlier from the official repository are removed — woob_modules is a namespace
+# package and its first path would win over the bundled tree — and woob reads only the
+# bundled modules
+if [ -n "$(ls -A /opt/woob-fork-modules 2>/dev/null)" ]; then
+    rm -rf /data/woob/.local/share/woob/modules/*/woob_modules
+    mkdir -p /data/woob/.config/woob
+    printf 'file:///opt/woob-fork-modules/\n' > /data/woob/.config/woob/sources.list
+    # Declared once in the configuration of the instance (Carbure then knows the
+    # repository is local: no keyring check, and the portal shows it)
+    if [ -f /data/conf/prod.ini ] && ! grep -qs '^woob_repository=' /data/conf/prod.ini; then
+        echo "Carbure: using the woob modules bundled in the image (/opt/woob-fork-modules)" >&2
+        echo "woob_repository=file:///opt/woob-fork-modules/" >> /data/conf/prod.ini
+    fi
 fi
 
 # Address of the client given by the trusted reverse proxies (TRUSTED_PROXIES; unset:
