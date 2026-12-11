@@ -440,37 +440,31 @@ class WoobTest extends TestCase
         }
     }
 
-    public function testBackendOptionIsWrittenReplacedAndRemoved()
+    public function testAnAnswerTypedWhileItRunsIsRelayedToWoob()
     {
-        $file = Woob::backendsFile();
-        file_put_contents($file, "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n");
+        // The fake woob asks for a code on a terminal (its prompt has no new line) and
+        // waits for it on its standard input: the answer written to the file of the
+        // answers while it runs is relayed to it, and the accounts are listed on the
+        // same run. The writer is delayed: the question is shown first (2 s)
+        $home = carbure_test_tmp('carbure-woob-' . uniqid());
+        $previous = Config::get('woob_path');
+        Config::set('woob_path', 'env HOME=' . escapeshellarg($home) . ' php ' . escapeshellarg(__DIR__ . '/../fixtures/fake-woob.php'));
+        if (!is_dir($home)) {
+            mkdir($home, 0700, true);
+        }
+        exec(sprintf('(sleep 3; echo 654321 > %s) > /dev/null 2>&1 &', escapeshellarg(Woob::answerFile())));
+        $messages = [];
         try {
-            // Written right after the header of the section, once, the other sections kept
-            Woob::setBackendOption('bnp', 'Sca_Code', '123456');
-            $this->assertSame(
-                "[bnp]\nsca_code = 123456\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
-                (string)file_get_contents($file)
-            );
-            // Replaced at the next answer
-            Woob::setBackendOption('bnp', 'sca_code', '654321');
-            $this->assertSame(
-                "[bnp]\nsca_code = 654321\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
-                (string)file_get_contents($file)
-            );
-            // Removed at the end of a run: only the settings woob describes are kept
-            Woob::removeUndescribedOptions('bnp');
-            $this->assertSame(
-                "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
-                (string)file_get_contents($file)
-            );
-            // A second removal changes nothing
-            Woob::removeUndescribedOptions('bnp');
-            $this->assertSame(
-                "[bnp]\n_module = bnp\nlogin = 1234567890\npassword = secret\n\n[other]\n_module = cic\nlogin = jdoe\n\n",
-                (string)file_get_contents($file)
-            );
+            $accounts = Woob::listAccounts('sms', true, function (string $message) use (&$messages): void {
+                $messages[] = $message;
+            });
+            $this->assertCount(2, $accounts);
+            $this->assertSame('1234.56', $accounts[0]['balance'] ?? null);
+            $this->assertNotEmpty(array_filter($messages, fn(string $m): bool => str_contains($m, '[otp_code] Entrez le code reçu au 06')));
         } finally {
-            @unlink($file);
+            Config::set('woob_path', $previous);
+            @unlink(Woob::answerFile());
+            @rmdir($home);
         }
     }
 
@@ -487,33 +481,6 @@ class WoobTest extends TestCase
                 ['name' => 'bnp', 'module' => 'bnp'],
                 ['name' => 'cic_pro', 'module' => 'cic'],
             ], Woob::listBackends());
-        } finally {
-            @unlink($file);
-        }
-    }
-
-    public function testBackendOptionRefusals()
-    {
-        $file = Woob::backendsFile();
-        file_put_contents($file, "[bnp]\n_module = bnp\nlogin = 1234567890\n\n");
-        try {
-            foreach ([
-                ['unknown', 'sca_code', '123456', 'Bank unknown not configured in woob'],
-                ['bnp', 'log in', '123456', 'Invalid bank, setting or answer of a question of a bank'],
-                ['bnp', 'sca_code', "1\n[other]", 'Invalid bank, setting or answer of a question of a bank'],
-                // woob would run it as a command to get the value
-                ['bnp', 'sca_code', '`touch /tmp/x`', 'Invalid bank, setting or answer of a question of a bank'],
-                ['bnp', 'sca_code', '', 'Invalid bank, setting or answer of a question of a bank'],
-            ] as [$backend, $key, $value, $message]) {
-                try {
-                    Woob::setBackendOption($backend, $key, $value);
-                    $this->fail("Answered $backend ($key)");
-                } catch (Exception $e) {
-                    $this->assertSame($message, $e->getMessage());
-                }
-            }
-            // Nothing written
-            $this->assertSame("[bnp]\n_module = bnp\nlogin = 1234567890\n\n", (string)file_get_contents($file));
         } finally {
             @unlink($file);
         }

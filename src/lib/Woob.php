@@ -586,7 +586,10 @@ final class Woob {
 
         // Plain JSON request: no Server-Sent Events heartbeat in the output, unless streamed
         $stderr = '';
-        $stdout = self::executeWithHeartbeat($command, $stderr, $interactive, $interactive ? $onMessage : null, null, $interactive);
+        $stdout = self::executeWithHeartbeat($command, $stderr, $interactive, $interactive ? $onMessage : null, null, $interactive,
+            // The answer of the user to a question of the bank (a code received by SMS) is
+            // written to this file while it runs, and relayed to the standard input of woob
+            $backend !== null && $interactive ? self::answerFile() : null);
         $accounts = self::parseOutput('accounts', $stdout);
         self::failOnEmptyWithError($accounts, $stderr, "woob returned no account");
 
@@ -1397,12 +1400,16 @@ final class Woob {
             throw new Exception("Failed to start woob process");
         }
 
-        $stdin = $answerFile === null ? null : $pipes[0];
-        if ($stdin === null) {
+        if ($answerFile === null) {
             fclose($pipes[0]);
+        } else {
+            // A stale answer (written for a run that ended before reading it) must not be
+            // typed into this one: its first question starts without an answer
+            @unlink($answerFile);
         }
 
-        $output = self::readOutputs([1 => $pipes[1], 2 => $pipes[2]], $heartbeat, [1 => $onMessage, 2 => $onError], $stdin);
+        $output = self::readOutputs([1 => $pipes[1], 2 => $pipes[2]], $heartbeat, [1 => $onMessage, 2 => $onError],
+            $answerFile === null ? null : $pipes);
 
         // The terminal turns each "\n" into "\r\n" (a raw "\r" never appears in JSON)
         $stdout = $terminal ? str_replace("\r\n", "\n", $output[1]) : $output[1];
@@ -1422,25 +1429,30 @@ final class Woob {
      * @param array<int, resource>      $open      The pipes to read: 1 (stdout), 2 (stderr)
      * @param bool                      $heartbeat Send SSE heartbeats while waiting
      * @param array<int, callable|null> $callbacks Receive the lines of each pipe (or null)
-     * @param resource|null             $stdin     The stdin of woob, kept open for the answer
+     * @param array<int, resource>|null $pipes     All the pipes of the process, when its stdin
+     *                                             stays open for the answer of the user (index 0)
      * @return array<int, string> The output of each pipe: 1 (stdout), 2 (stderr)
      */
-    private static function readOutputs(array $open, bool $heartbeat, array $callbacks, $stdin = null): array
+    private static function readOutputs(array $open, bool $heartbeat, array $callbacks, ?array $pipes = null): array
     {
         $output = [1 => '', 2 => ''];
         $pending = [1 => '', 2 => ''];
         $flushed = [1 => false, 2 => false];
+        $stdin = $pipes[0] ?? null;
 
         while (!empty($open)) {
             $read = array_values($open);
             $write = null;
             $except = null;
 
-            if (stream_select($read, $write, $except, $stdin === null ? self::HEARTBEAT_INTERVAL : 2) === 0) {
+            if (stream_select($read, $write, $except, $pipes === null ? self::HEARTBEAT_INTERVAL : 2) === 0) {
                 if ($heartbeat) {
                     Webservice::sendHeartbeat();
                 }
-                self::pollAnswer($stdin, $pending, $flushed, $callbacks[1]);
+                $answer = $pipes === null ? null : self::pollAnswer($pending, $flushed, $callbacks[1]);
+                if ($answer !== null && $stdin !== null) {
+                    fwrite($stdin, $answer . "\n");
+                }
                 continue;
             }
 
@@ -1456,31 +1468,34 @@ final class Woob {
     }
 
     /**
-     * Write the answer of the user (a code received by SMS...) to the stdin of woob when
-     * it is in the file of the answers, and give the line woob waits behind (the prompt
-     * of its question, written without a new line) to the messages once.
+     * Read the answer of the user (a code received by SMS...) in the file of the answers
+     * when it is there, and give the line woob waits behind (the prompt of its question,
+     * written without a new line) to the messages once, so that the portal shows it.
      *
-     * @param resource|null      $stdin     The stdin of woob, kept open for the answer
      * @param array<int, string> $pending   The output not complete yet (updated)
      * @param array<int, bool>   $flushed   The pending lines already given (updated)
      * @param callable|null      $onMessage Receives the pending line (the prompt)
-     * @return void
+     * @return string|null The answer of the user, written to the stdin of woob by the caller
      */
-    private static function pollAnswer($stdin, array &$pending, array &$flushed, ?callable $onMessage): void
+    private static function pollAnswer(array &$pending, array &$flushed, ?callable $onMessage): ?string
     {
-        if ($stdin !== null) {
-            $answer = @file_get_contents(self::answerFile());
-            if ($answer !== false && trim($answer) !== '') {
-                @unlink(self::answerFile());
-                fwrite($stdin, trim($answer) . "\n");
-            }
+        $answer = @file_get_contents(self::answerFile());
+        if (is_string($answer) && trim($answer) !== '') {
+            @unlink(self::answerFile());
+            // The prompt of the question, given to the messages already, is removed: the
+            // data that follows it now sits on the same line (the prompt had no new line)
+            $pending[1] = '';
+            return trim($answer);
         }
-        if ($stdin !== null && !$flushed[1] && trim($pending[1]) !== '') {
+        // The line woob waits behind (the prompt of its question, written without a new
+        // line) is given to the messages once, so that the portal shows the question
+        if (!$flushed[1] && trim($pending[1]) !== '') {
             $flushed[1] = true;
             if ($onMessage !== null) {
                 $onMessage(trim($pending[1]));
             }
         }
+        return null;
     }
 
     /**
@@ -1491,6 +1506,7 @@ final class Woob {
      * @param array<int, resource>      $open     The pipes still open (updated)
      * @param array<int, string>        $output   The output read so far (updated)
      * @param array<int, string>        $pending  The output not given to the callback yet (updated)
+     * @param array<int, bool>          $flushed  The pending lines already given to the callback (updated)
      * @param callable|null             $callback Receives the lines of the pipe
      * @return void
      */
@@ -1562,6 +1578,11 @@ final class Woob {
         $data = [];
         foreach ($lines as $line) {
             $decoded = json_decode($line, true);
+            if ($decoded === null && ($start = strpos($line, '[{')) !== false) {
+                // A question asked on a terminal (its prompt has no new line) sits before
+                // the data on the same line: the JSON is taken after the prompt
+                $decoded = json_decode(substr($line, $start), true);
+            }
             // Not JSON, or an empty list ("[]": nothing, not one empty row)
             if ($decoded === null || $decoded === []) {
                 continue;

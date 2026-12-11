@@ -66,8 +66,8 @@ aggregator, no cloud. woob modules mostly cover **French banks**.
   account found by woob can be followed.
 - **Strong authentication by a received code** (SMS…): when the bank asks for a code
   while its accounts are listed, the portal shows it and offers to type it; the answer
-  is kept for the next run of woob (which then answers the bank), then removed: a
-  received code is used only once.
+  is relayed to the running course (woob waits for it on its standard input), then
+  removed: a received code is used only once.
 - **Several connections** to the same bank (joint account, business account…), each with
   its own credentials; a connection and a followed account can be given a **readable name**
   ("Joint account"). **Deleting a connection** makes woob forget its credentials and stops

@@ -66,7 +66,7 @@ bancaire tiers, pas de cloud. Les modules woob couvrent surtout les **banques fr
   compte trouvé par woob peut être suivi.
 - **Authentification forte par code reçu** (SMS…) : quand la banque demande un code au
   moment de lister ses comptes, le portail l'affiche et propose de le saisir ; la réponse
-  est gardée pour la course suivante de woob (qui répond alors à la banque), puis effacée :
+  est transmise à la course en cours (woob l'attend sur son entrée standard), puis effacée :
   un code reçu ne sert qu'une fois.
 - **Plusieurs connexions** à une même banque (compte joint, professionnel…), chacune avec
   ses identifiants ; une connexion et un compte suivi peuvent recevoir un **nom lisible**

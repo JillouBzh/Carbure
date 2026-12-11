@@ -262,17 +262,27 @@ if (($argv[1] ?? '') === 'bank' && $type === 'list') {
         }
     }
     // A bank that asks for a code received by SMS (the answer typed in the portal): the
-    // backend "sms", or a bank added with the login "sms". On a terminal, the code is
-    // asked and the run ends without accounts; when it is already in the settings of the
-    // backend (POST /bank/backend/answer), the run answers by itself and succeeds.
+    // backend "sms", or a bank added with the login "sms". On a terminal, the prompt is
+    // written without a new line (like woob) and the run waits for the code on its
+    // standard input: the answer typed in the portal is relayed to it. A wrong code
+    // fails the authentication, like the bank.
     if ($backend === 'sms' || ($backend === ($added['backend'] ?? null) && ($added['params']['login'] ?? '') === 'sms')) {
-        if (($added['params']['otp_code'] ?? '') === '') {
-            if (!stream_isatty(STDOUT)) {
-                fwrite(STDERR, "Error($backend): You have to run bank in interactive mode to perform a two-factor authentication\n");
-                exit(1);
-            }
-            echo "[otp_code] Entrez le code reçu au 06 XX XX XX 24 (hidden input)\n";
-            exit(0);
+        if (!stream_isatty(STDOUT)) {
+            fwrite(STDERR, "Error($backend): You have to run bank in interactive mode to perform a two-factor authentication\n");
+            exit(1);
+        }
+        echo "[otp_code] Entrez le code reçu au 06 XX XX XX 24 (hidden input): ";
+        // The answer typed in the portal: awaited 30 s at most (a test must not hang on
+        // a broken relay)
+        $read = [STDIN];
+        if (@stream_select($read, $write, $except, 30) === 0) {
+            fwrite(STDERR, "Error($backend): No code received in 30 s\n");
+            exit(1);
+        }
+        $answer = trim((string)fgets(STDIN));
+        if ($answer !== '654321') {
+            fwrite(STDERR, "Error($backend): Invalid authentication code\n");
+            exit(1);
         }
     }
     if ($backend === 'forbidden') {

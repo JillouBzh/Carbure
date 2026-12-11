@@ -563,16 +563,37 @@ final class Bank {
      * @throws ApiError If the backend or the setting name is invalid (400), or the bank is not
      *                  configured in woob (404)
      */
+    /**
+     * Answer of the user to a question asked by a bank while it lists its accounts
+     * (administrators): a code received by SMS for a two-factor authentication, or any
+     * other value woob asked for. Written to the file of the answers, where the run in
+     * progress reads it and writes it to the standard input of woob, waiting behind its
+     * question: the accounts then arrive on the same listing.
+     *
+     * @param string $backend Name of the woob backend
+     * @param string $key     Name of the setting asked by the bank, as woob showed it (sca_code)
+     * @param string $value   The answer of the user
+     * @return bool
+     * @throws ApiError If the backend, the setting name or the answer is invalid (400), or the
+     *                  bank is not configured in woob (404)
+     */
     #[ApiRoute('/bank/backend/answer', method: 'POST', admin: true, changes: ['accounts'])]
     public static function answerBackend(string $backend, string $key, string $value): bool
     {
         if (!preg_match(Woob::BACKEND_NAME, $backend) || !preg_match('/^[a-z_][a-z0-9_]{0,99}$/', strtolower(trim($key)))) {
             throw new ApiError("Invalid bank name or setting name", 400, 'bank_answer_invalid');
         }
+        // Written to the standard input of woob through a file: no control character
+        $value = trim($value);
+        if ($value === '' || preg_match('/[\x00-\x1f\x7f]/', $value)) {
+            throw new ApiError("Invalid answer of the question of the bank", 400, 'bank_answer_invalid');
+        }
         if (!in_array($backend, array_column(Woob::listBackends(), 'name'), true)) {
             throw new ApiError("Bank not configured in woob", 404, 'bank_not_configured');
         }
-        Woob::setBackendOption($backend, $key, $value);
+        if (@file_put_contents(Woob::answerFile(), $value) === false) {
+            throw new Error("Cannot write the answer of the bank to " . Woob::answerFile());
+        }
         return true;
     }
 
@@ -839,9 +860,6 @@ final class Bank {
             Webservice::sendProgress("Discovery failed: " . $e->getMessage());
         } finally {
             Db::query("SELECT RELEASE_LOCK('bank_sync')");
-            // The answer of the bank (a code received by SMS...) was consumed by this run,
-            // or must not survive it: it is removed from the settings of the backend
-            Woob::removeUndescribedOptions($backend);
         }
     }
 
@@ -1025,24 +1043,6 @@ final class Bank {
             self::finishSync($synced);
         } finally {
             Db::query("SELECT RELEASE_LOCK('bank_sync')");
-            // The answers of the banks (codes received by SMS...) consumed by this
-            // synchronization, or left over, must not be read again at the next one
-            self::removeAnsweredOptions($bankIds);
-        }
-    }
-
-    /**
-     * Answers of the banks to the questions asked during a run (codes received by SMS...)
-     * removed from the settings of their backend, once the synchronization is over: a code
-     * is single use, and a stale one would fail the next logins.
-     *
-     * @param list<string> $bankIds The bank ids synchronized (account_number@bank_name)
-     * @return void
-     */
-    private static function removeAnsweredOptions(array $bankIds): void
-    {
-        foreach (array_unique(array_map(fn(string $bankId): string => substr((string)strrchr($bankId, '@'), 1), $bankIds)) as $backend) {
-            Woob::removeUndescribedOptions($backend);
         }
     }
 

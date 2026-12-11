@@ -298,8 +298,9 @@ test('answers the code by SMS asked by a bank to list its accounts', async ({ ad
     await expect(add.getByRole('button', { name: tr('discoverAnswerSend') })).toBeEnabled();
     await add.getByRole('button', { name: tr('discoverAnswerSend') }).click();
 
-    // woob answers by itself at the next run: the accounts are listed, and the code is
-    // removed from the settings of the backend (a code received by SMS is single use)
+    // The answer is relayed to the run that waits behind its question: the accounts
+    // arrive on the same listing, and nothing of it lands in the file of the backends
+    // (a code received by SMS is single use)
     await expect(add.getByRole('checkbox')).toHaveCount(2);
     expect(fs.readFileSync(woobFile('carbure-fake-woob-backends'), 'utf8')).not.toContain('otp_code');
 });

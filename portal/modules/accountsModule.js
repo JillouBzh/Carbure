@@ -628,13 +628,13 @@ export function createAccountsModule(getApiService) {
                         this.showDiscovered(found);
                     }
                 } catch (error) {
-                    // A question of the bank is not an error: the run ends on it, the answer
-                    // is collected by the form shown for it
-                    if (error.name !== 'AbortError' && !this.discoverQuestion) {
+                    if (error.name !== 'AbortError') {
                         this.discoverError = this.apiErrorText(error);
                     }
                 } finally {
-                    // A new listing may have been started by the answer of a question
+                    // The run is over: a question still shown cannot be answered anymore
+                    this.discoverQuestion = null;
+                    this.discoverMessage = null;
                     if (run === this.discoverRun) {
                         this.discovering = false;
                         this.discoverAbort = null;
@@ -655,20 +655,20 @@ export function createAccountsModule(getApiService) {
                 this.discoverAbort = new AbortController();
                 return getApiService().discoverBankAccountsInteractive(backend, message => {
                     this.discoverMessage = message;
-                    const asked = message.match(/^\[([a-z_][a-z0-9_]*)\] (.+?)(?: \(hidden input\))?$/);
+                    // A question of the bank ends with a colon (the answer of the user
+                    // echoed back by the terminal does not)
+                    const asked = message.match(/^\[([a-z_][a-z0-9_]*)\] (.+?)( \(hidden input\))?:$/);
                     if (asked) {
-                        this.discoverQuestion = { key: asked[1], label: asked[2], masked: message.endsWith(' (hidden input)') };
+                        this.discoverQuestion = { key: asked[1], label: asked[2], masked: asked[3] !== undefined };
                         this.discoverAnswer = '';
                     }
                 }, this.discoverAbort.signal);
             },
 
             /**
-             * Sends the answer of the user to the question of the bank, and lists the
-             * accounts again: woob reads it at its next run. The run that asked the
-             * question was waiting for it: it is stopped, and the listing starts again as
-             * soon as its lock is released (it may take a few seconds: the answer is
-             * retried while the previous run ends)
+             * Sends the answer of the user to the question of the bank: the run of the
+             * listing is still waiting behind its question, the answer is relayed to its
+             * standard input and the accounts arrive on the same stream
              * @returns {Promise<void>}
              */
             async answerDiscoverQuestion() {
@@ -680,38 +680,7 @@ export function createAccountsModule(getApiService) {
                 await getApiService().answerBankQuestion(backend, question.key, this.discoverAnswer);
                 this.discoverQuestion = null;
                 this.discoverMessage = null;
-                this.discovering = true;
-                const run = ++this.discoverRun;
-                try {
-                    let found = null;
-                    for (let attempt = 0; found === null; attempt++) {
-                        if (this.discoverAbort) {
-                            this.discoverAbort.abort();
-                        }
-                        try {
-                            found = await this.discoverWithTwoFactor(backend);
-                        } catch (error) {
-                            if (error.name === 'AbortError' || attempt >= 5
-                                    || !String(error.message).includes('synchronization in progress')) {
-                                throw error;
-                            }
-                            await new Promise(resolve => setTimeout(resolve, 1500));
-                        }
-                    }
-                    if (run === this.discoverRun && this.showAddAccountsModal && this.addAccountsBackend === backend) {
-                        this.showDiscovered(found);
-                    }
-                } catch (error) {
-                    // A new question of the bank (a fresh code sent) is not an error
-                    if (error.name !== 'AbortError' && !this.discoverQuestion) {
-                        this.discoverError = this.apiErrorText(error);
-                    }
-                } finally {
-                    if (run === this.discoverRun) {
-                        this.discovering = false;
-                        this.discoverAbort = null;
-                    }
-                }
+                this.discoverAnswer = '';
             },
 
             /**
