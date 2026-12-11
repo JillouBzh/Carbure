@@ -677,7 +677,14 @@ export function createAccountsModule(getApiService) {
                 if (!backend || !question || this.discoverAnswer === '') {
                     return;
                 }
-                await getApiService().answerBankQuestion(backend, question.key, this.discoverAnswer);
+                try {
+                    await getApiService().answerBankQuestion(backend, question.key, this.discoverAnswer);
+                } catch (error) {
+                    // The answer is not sent: the question stays on the screen to answer
+                    // it again (the run is still waiting behind it)
+                    this.discoverError = this.apiErrorText(error);
+                    return;
+                }
                 this.discoverQuestion = null;
                 this.discoverMessage = null;
                 this.discoverAnswer = '';

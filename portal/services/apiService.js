@@ -1076,15 +1076,19 @@ export function createApiService(baseUrl, authenticated = false, onUnauthorized 
     }
 
     /**
-     * Answer of the user to a question asked by the bank during a run (a code received
-     * by SMS): stored in the settings of the bank connection, read by woob at its next run
+     * Answer of the user to a question asked by the bank while it runs (a code received
+     * by SMS): written to the file of the answers, relayed to the standard input of the
+     * run waiting behind its question
      * @param {string} backend - Bank connection (woob backend)
      * @param {string} key - Name of the setting asked by the bank (sca_code...)
      * @param {string} value - The answer
-     * @returns {Promise<boolean>} True once stored
+     * @returns {Promise<boolean>} True once sent
      */
     async function answerBankQuestion(backend, key, value) {
-        await request(`${baseUrl}/bank/backend/answer`, { backend, key, value }, 'Failed to answer the bank');
+        await request(`${baseUrl}/bank/backend/answer`, {
+            method: 'POST',
+            body: JSON.stringify({ backend, key, value })
+        }, 'Failed to answer the bank');
         return true;
     }
 
