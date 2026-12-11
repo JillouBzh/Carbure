@@ -64,10 +64,12 @@ shipped. Rebuilding the image (`--build`) is only needed after changing
 ### woob from a fork
 
 The image installs woob from PyPI (`WOOB_VERSION` in `docker/Dockerfile`). To build
-from a branch of your own woob fork, set `WOOB_REPO=owner/woob` and
-`WOOB_REF=branch` in `docker/.env`, then `docker compose build` (or
-`./start.sh --build`): woob is then installed with `pip` from GitHub. Without these
-variables, the PyPI version is used. For the modules, also point the
+from a branch of your own woob fork, set in `docker/.env`:
+`WOOB_REPO=owner/woob` (GitHub repository) or a full URL
+(`https://gitlab.com/…/woob.git`), and `WOOB_REF=branch`, then
+`docker compose build` (or `./start.sh --build`): woob is then installed with `pip`
+from that repository. Without these variables, the PyPI version is used. For the
+modules, also point the
 `woob_repository` of `conf/prod.ini` to your modules repository: its keyring must be
 approved by an administrator at the first start (admin banner), like any other
 modules repository.

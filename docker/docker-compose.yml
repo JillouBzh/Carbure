@@ -4,7 +4,7 @@
 # pull first: with both image and build, Compose would build the image from this clone (build
 # is kept for the CI and ./start.sh) instead of using the published release.
 # To build it yourself with a woob fork (a branch of your own woob), set WOOB_REPO=owner/woob
-# and WOOB_REF=branch in docker/.env, then: docker compose build
+# (GitHub) or a full https URL, WOOB_REF=branch in docker/.env, then: docker compose build
 # Optional: choose the database password in docker/.env (DB_PASSWORD=...).
 # The data of Carbure (configuration, logs, banks) is in the data/ directory of the project.
 services:
@@ -14,8 +14,9 @@ services:
       # The build context is the root of the project
       context: ..
       dockerfile: docker/Dockerfile
-      # woob from a fork (branch of your own woob): WOOB_REPO=owner/woob and
-      # WOOB_REF=branch in docker/.env, then docker compose build --pull
+      # woob from a fork (branch of your own woob): WOOB_REPO=owner/repo (GitHub) or a
+      # full https URL (GitLab, ...), WOOB_REF=branch in docker/.env, then
+      # docker compose build --pull
       args:
         WOOB_REPO: ${WOOB_REPO:-}
         WOOB_REF: ${WOOB_REF:-}
